@@ -11,7 +11,9 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
 const TMP = path.resolve(process.env.AI_LIVE_TMP || path.join(ROOT, '../../tmp/ai-live'));
 const PORT = Number(process.env.PORT || 8788);
-const VOICE = process.env.TTS_VOICE || 'zh-CN-XiaoxuanNeural';
+const SAPI = process.env.AI_LIVE_TTS === 'sapi';
+const EXT = SAPI ? '.wav' : '.mp3';
+const VOICE = SAPI ? 'Windows SAPI zh-CN' : process.env.TTS_VOICE || 'zh-CN-XiaoxuanNeural';
 const RATE = process.env.TTS_RATE || '+0%';
 const PYTHON = process.env.PYTHON || 'python';
 const MAX_CHARS = Number(process.env.MAX_CHARS || 300);
@@ -57,7 +59,7 @@ function broadcast(obj) {
 // 把文本交给 edge_tts 合成音频；node 侧不处理音频，直接交给浏览器播放
 function runTts(textFile, mediaFile) {
   return new Promise(function (resolve, reject) {
-    const child = spawn(PYTHON, [
+    const child = spawn(SAPI ? 'powershell.exe' : PYTHON, SAPI ? ['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(ROOT,'bots/sapi.ps1'),textFile,mediaFile] : [
       '-m', 'edge_tts',
       '--file', textFile,
       '--voice', VOICE,
@@ -88,7 +90,7 @@ async function doSay(job) {
   const id = String(++seq) + '-' + Date.now();
   const base = 'say-' + id;
   const textFile = path.join(TMP, base + '.txt');
-  const mediaFile = path.join(TMP, base + '.mp3');
+  const mediaFile = path.join(TMP, base + EXT);
   await fs.writeFile(textFile, job.text, 'utf8');
   await runTts(textFile, mediaFile);
   const st = await fs.stat(mediaFile);
@@ -96,7 +98,7 @@ async function doSay(job) {
     type: 'say',
     id: id,
     text: job.text,
-    url: '/audio/' + base + '.mp3',
+    url: '/audio/' + base + EXT,
     bytes: st.size,
     voice: VOICE,
     at: Date.now()

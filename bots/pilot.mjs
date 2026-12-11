@@ -1,4 +1,5 @@
 // 本地艺名试播；模型只给出一轮内容，主持循环掌管时钟、记忆与播报。
+import { sessionModel } from './session-model.mjs';
 import { mkdir, open } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -49,7 +50,11 @@ export async function run(signal, duration = 300) {
   const base = localBase(process.env.AI_LIVE_MODEL_BASE || 'http://127.0.0.1:11434/v1');
   const stage = localBase(process.env.AI_LIVE_STAGE || 'http://127.0.0.1:8788');
   let model = process.env.AI_LIVE_MODEL;
-  try {
+  let exchange;
+  if (process.env.AI_LIVE_SESSION_DIR) {
+    model = 'external-session-file-handoff';
+    exchange = await sessionModel(path.resolve(process.env.AI_LIVE_SESSION_DIR));
+  } else try {
     const list = (await json(base+'/models', null, signal, 5000)).data;
     if (!model && list?.length === 1) model = list[0].id;
     if (!model || !list?.some(x => x.id === model)) throw Error('请用 AI_LIVE_MODEL 选择已加载的模型');
@@ -72,8 +77,9 @@ export async function run(signal, duration = 300) {
       cursor = batch.cursor; inbox.add(batch.items);
       const item = inbox.next(memory.turn);
       const input = { memory, remaining: Math.round(left()), chat:item ? {text:item.text, previouslyDeferred:item.deferred} : null };
-      const generated = await json(base+'/chat/completions',{model,messages:[{role:'system',content:prompt},{role:'user',content:JSON.stringify(input)}],response_format:{type:'json_object'},stream:false},stop,60000);
-      const result = applyTurn(memory, JSON.parse(generated.choices[0].message.content), item);
+      const request = {model,messages:[{role:'system',content:prompt},{role:'user',content:JSON.stringify(input)}],response_format:{type:'json_object'},stream:false};
+      const raw = exchange ? await exchange(request,stop) : JSON.parse((await json(base+'/chat/completions',request,stop,60000)).choices[0].message.content);
+      const result = applyTurn(memory, raw, item);
       const ack = await json(stage+'/say',{text:result.speech},stop,55000);
       if (!ack.ok || !ack.id) throw Error('未获得播报确认');
       inbox.settle(item,result.decision,memory.turn); memory = result.memory;

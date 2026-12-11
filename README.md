@@ -74,6 +74,24 @@ curl.exe -X POST http://127.0.0.1:8788/say -H "Content-Type: application/json" -
 
 离线逻辑测试：`node --test bots/pilot.test.mjs`。测试夹具只验证记忆与取舍，不代表真实生成或五分钟试播通过。
 
+### 无本机模型时：由当前会话模型逐轮主持
+
+这是显式替代入口，不会在本地模型失败后自动启用。需要有文件工具的模型会话主动参与整场，不能无人值守，也不是本机推理。回环舞台不会连接直播平台；交给会话模型的内容由该会话供应商处理，只使用模拟弹幕。
+
+```powershell
+# 终端 A（Windows 已安装中文桌面语音时可全程使用本机 SAPI；否则沿用 Edge）
+$env:AI_LIVE_TTS='sapi'
+node server.mjs
+# 浏览器打开 http://127.0.0.1:8788/puppet.html 并点开始。
+# 终端 B（仓库根目录）
+$env:AI_LIVE_SESSION_DIR='../../tmp/ai-live'
+node bots/pilot.mjs
+```
+
+把终端 B 打印的本场唯一 `session-…` 目录交给当前模型，要求它逐轮读取新出现的 `request-001.json` 等文件，按其中 messages 即时生成结构化回答；以 UTF-8 先写同目录 `answer-001.part` 再改名 `answer-001.json`，编号与请求严格对应。每轮最多等 60 秒，不要预先批量填答案，也不要手工投 `/say`。五分钟到期或 Ctrl+C 后停止；恢复默认入口请移除环境变量 `AI_LIVE_SESSION_DIR`。请求/回答在临时目录，保留前先检查内容。
+
+复验分两场：第一场全程静默；第二场重启 pilot，从开场计时 90 秒发一条与名字相关的建议，150、155 秒发相同的无关问题。在每场 JSONL 对照 chatId、decision、speech、sayId 和 stop；到时退出、音频合成和实际播放是三个不同指标。既有版本试播在会话模型临时桥接下两场各 300 秒、8 轮，实际音频各约 118/120 秒；不是默认本机模型成功，也不是连续五分钟发声。新入口保留同样的模型消息及回环 `/say` 契约，Windows SAPI 输出 WAV。
+
 ## OBS 推流接入
 
 1. 装 OBS Studio（<https://obsproject.com>）；
