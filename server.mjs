@@ -35,6 +35,7 @@ const MIME = {
 const sseClients = new Set();
 const danmakuRing = [];
 let danmakuSeq = 0;
+const playback = new Map();
 const queue = [];
 let busy = false;
 let seq = 0;
@@ -94,6 +95,8 @@ async function doSay(job) {
   await fs.writeFile(textFile, job.text, 'utf8');
   await runTts(textFile, mediaFile);
   const st = await fs.stat(mediaFile);
+  playback.set(id, {});
+  if (playback.size > 128) playback.delete(playback.keys().next().value);
   broadcast({
     type: 'say',
     id: id,
@@ -233,6 +236,17 @@ const server = http.createServer(async function (req, res) {
     return;
   }
 
+  if (p === '/pilot/playback') {
+    if (req.method === 'GET') return json(res, 200, playback.get(u.searchParams.get('id')) || {});
+    if (req.method !== 'POST') return json(res, 405, {ok:false});
+    try {
+      const {id,phase,at} = JSON.parse(await readBody(req, 1024));
+      const row = playback.get(id);
+      if (!row || !['started','ended'].includes(phase) || !Number.isSafeInteger(at)) return json(res,400,{ok:false});
+      row[phase] ??= at;
+      return json(res,200,{ok:true});
+    } catch { return json(res,400,{ok:false}); }
+  }
   if (p === '/pilot/inbox' && req.method === 'GET') {
     const after = Number(u.searchParams.get('after') || 0);
     return json(res, 200, { cursor: danmakuSeq, items: danmakuRing.filter(x => x.seq > after) });

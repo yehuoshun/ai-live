@@ -25,7 +25,7 @@ export function applyTurn(old, raw, chat) {
 
 export class Inbox {
   pending = [];
-  add(items) { this.pending.push(...items.map(i => ({ seq:i.seq, text:i.text, due:0, deferred:false }))); this.pending = this.pending.slice(-12); }
+  add(items) { this.pending.push(...items.map(i => ({ seq:i.seq, text:i.text, arrivedAt:i.at, due:0, deferred:false }))); this.pending = this.pending.slice(-12); }
   next(turn) { return this.pending.find(x => x.due <= turn); }
   settle(item, decision, turn) {
     if (!item) return;
@@ -78,14 +78,33 @@ export async function run(signal, duration = 300) {
       const item = inbox.next(memory.turn);
       const input = { memory, remaining: Math.round(left()), chat:item ? {text:item.text, previouslyDeferred:item.deferred} : null };
       const request = {model,messages:[{role:'system',content:prompt},{role:'user',content:JSON.stringify(input)}],response_format:{type:'json_object'},stream:false};
+      const requestedAt = Date.now();
+      if (item) await record({event:'model-request',chatId:item.seq,arrivedAt:item.arrivedAt,requestedAt});
       const raw = exchange ? await exchange(request,stop) : JSON.parse((await json(base+'/chat/completions',request,stop,60000)).choices[0].message.content);
       const result = applyTurn(memory, raw, item);
+      const decidedAt = Date.now();
+      if (item) await record({event:'decision',chatId:item.seq,decision:result.decision,decidedAt});
       const ack = await json(stage+'/say',{text:result.speech},stop,55000);
       if (!ack.ok || !ack.id) throw Error('未获得播报确认');
       inbox.settle(item,result.decision,memory.turn); memory = result.memory;
       await record({event:'turn', ...result, chatId:item?.seq ?? null, sayId:ack.id});
-      // /say 确认合成，不是播放结束；给浏览器留出口播时长，不追赶落下的节拍。
-      await sleep(Math.max(4500,result.speech.length*330),null,{signal:stop});
+      // 单舞台：浏览器自然结束后立即取新弹幕；没有观察者则沿用估时。
+      const waitFrom = performance.now(), estimate = Math.max(4500,result.speech.length*330);
+      let observedStart = false;
+      for (;;) {
+        const play = await json(stage+'/pilot/playback?id='+encodeURIComponent(ack.id),null,stop,5000);
+        if (play.started && !observedStart) {
+          observedStart = true;
+          await record({event:'play-start',sayId:ack.id,replyTo:result.decision==='take'?item.seq:null,startedAt:play.started});
+        }
+        if (play.ended && observedStart) break;
+        const waited = performance.now()-waitFrom;
+        if (!observedStart && waited >= estimate) {
+          await record({event:'play-unobserved',sayId:ack.id}); break;
+        }
+        if (observedStart && waited > 120000) throw Error('已观测到播放开始但未收到结束回执，停止累积播报');
+        await sleep(150,null,{signal:stop});
+      }
     }
   } catch(e) { if (!stop.aborted) { await record({event:'error',message:e.message}); throw e; } }
   finally { try { await record({event:'stop', turns:memory.turn, cause:signal.aborted?'operator':deadline.aborted?'deadline':'error'}); } finally { await log.close(); } }

@@ -92,6 +92,14 @@ node bots/pilot.mjs
 
 复验分两场：第一场全程静默；第二场重启 pilot，从开场计时 90 秒发一条与名字相关的建议，150、155 秒发相同的无关问题。在每场 JSONL 对照 chatId、decision、speech、sayId 和 stop；到时退出、音频合成和实际播放是三个不同指标。既有版本试播在会话模型临时桥接下两场各 300 秒、8 轮，实际音频各约 118/120 秒；不是默认本机模型成功，也不是连续五分钟发声。新入口保留同样的模型消息及回环 `/say` 契约，Windows SAPI 输出 WAV。
 
+### 测量插话到开口的延迟
+
+单舞台、单个已解锁声音的皮套页面下，主持每 150ms 看一次上一句话的 Web Audio 回执。收到自然结束回执就取下一批弹幕，不切断声音，也不重播上一句。没有开始回执时沿用字数估时并记 `play-unobserved`；已有开始却长时间没有结束时停止积累播报。多窗口不作同步保证。模型本身的耗时、排在前面的弹幕和合成时间仍计入等待。
+
+JSONL 按 `chatId` 对齐 `arrivedAt → requestedAt → decidedAt`。只有 `take` 的 `play-start.replyTo` 引用该弹幕，`sayId` 对应浏览器的 `startedAt`（音频上下文 running 且已调用 start，不证明扬声器有声）。`skip` 或 `defer` 的本轮节目声音不是对它的回复；没有播放回执不是零延迟。已投递的最后一句若跨过节目截止时间，回执可能只留在舞台的 `/pilot/playback?id=…` 最近 128 条记录中。
+
+Windows + Edge + 中文桌面 SAPI 环境中，从仓库根运行 `node bots/measure-boundary.mjs`。它以测试夹具在第一句播放中注入一条弹幕，输出四个毫秒时间戳；不连接平台、不检验模型文采。一次旧估时/新回执配对测量：上一句结束至下一请求 1089/22ms，到达至下一次开口 5191/4132ms；这是单次样本，不是延迟承诺。
+
 ## OBS 推流接入
 
 1. 装 OBS Studio（<https://obsproject.com>）；

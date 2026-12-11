@@ -41,8 +41,8 @@
       for (var i = 0; i < n; i++) { var v = (this.buf[i] - 128) / 128; sum += v * v; }
       return Math.sqrt(sum / n);
     },
-    push: function (url, text) {
-      this.queue.push({ url: url, text: text });
+    push: function (url, text, id) {
+      this.queue.push({ url: url, text: text, id: id });
       if (!this.playing) this.next();
     },
     next: function () {
@@ -58,9 +58,14 @@
           var src = self.ctx.createBufferSource();
           src.buffer = buf;
           src.connect(self.analyser);
-          src.onended = function () { self.next(); };
+          function report(phase) {
+            return fetch('/pilot/playback', { method:'POST', headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({id:item.id, phase:phase, at:Date.now()}) }).catch(function () {});
+          }
+          src.onended = function () { report('ended'); self.next(); };
           Bridge.onStart(item.text, buf.duration);
           src.start();
+          if (self.ctx.state === 'running') report('started');
         }).catch(function (e) {
           console.warn('[audio]', e.message);
           Bridge.setChip('音频失败: ' + e.message, 'bad');
@@ -425,7 +430,7 @@
         var msg;
         try { msg = JSON.parse(ev.data); } catch (e) { return; }
         if (msg.type === 'hello') { self.setChip('已连接 · ' + (msg.voice || ''), 'ok'); return; }
-        if (msg.type === 'say') { audio.resume().then(function () { audio.push(msg.url, msg.text); }); return; }
+        if (msg.type === 'say') { audio.resume().then(function () { audio.push(msg.url, msg.text, msg.id); }); return; }
         if (msg.type === 'danmaku') { self.pushDanmaku(msg.user, msg.text); return; }
         if (msg.type === 'error') { self.setChip('服务端错误: ' + msg.message, 'bad'); }
       };
