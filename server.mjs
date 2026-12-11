@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
-const TMP = path.join(ROOT, 'tmp');
+const TMP = path.resolve(process.env.AI_LIVE_TMP || path.join(ROOT, '../../tmp/ai-live'));
 const PORT = Number(process.env.PORT || 8788);
 const VOICE = process.env.TTS_VOICE || 'zh-CN-XiaoxuanNeural';
 const RATE = process.env.TTS_RATE || '+0%';
@@ -32,6 +32,7 @@ const MIME = {
 
 const sseClients = new Set();
 const danmakuRing = [];
+let danmakuSeq = 0;
 const queue = [];
 let busy = false;
 let seq = 0;
@@ -230,6 +231,11 @@ const server = http.createServer(async function (req, res) {
     return;
   }
 
+  if (p === '/pilot/inbox' && req.method === 'GET') {
+    const after = Number(u.searchParams.get('after') || 0);
+    return json(res, 200, { cursor: danmakuSeq, items: danmakuRing.filter(x => x.seq > after) });
+  }
+
   if (p === '/say') {
     let text = '';
     let voice = VOICE;
@@ -267,7 +273,7 @@ const server = http.createServer(async function (req, res) {
       return json(res, 400, { ok: false, error: '请求体不是合法 JSON' });
     }
     if (!dtext) return json(res, 400, { ok: false, error: 'text 不能为空' });
-    const item = { type: 'danmaku', user: user, text: dtext, at: Date.now() };
+    const item = { type: 'danmaku', seq: ++danmakuSeq, user: user, text: dtext, at: Date.now() };
     danmakuRing.push(item);
     if (danmakuRing.length > 20) danmakuRing.shift();
     broadcast(item);

@@ -64,6 +64,16 @@ curl.exe -X POST http://127.0.0.1:8788/say -H "Content-Type: application/json" -
 | `MAX_CHARS` | 300 | 单条播报字数上限 |
 | `TTS_TIMEOUT_MS` | 45000 | 单条合成超时 |
 
+## 本地自主节目：给自己起艺名
+
+1. 启动上述本地服务并点页面「开始」。不要连接 B 站房间、开启 OBS 推流或同时启动规则回复机器人。既有 Edge TTS 会向其语音服务发送口播文本；这不是完全离线的语音合成。
+2. 在本机启动已加载中文对话模型的 OpenAI 兼容服务（支持 `/models`、`/chat/completions` 和 JSON 输出）；示例 `$env:AI_LIVE_MODEL_BASE='http://127.0.0.1:1234/v1'`，默认 Ollama 的 `http://127.0.0.1:11434/v1`。只接受数字回环地址；有多个模型时将 `AI_LIVE_MODEL` 设为确切的模型 ID。
+3. 在第二个终端运行 `node bots/pilot.mjs`。无需先发弹幕；五分钟后自动停止，也可以按 Ctrl+C 停止新的轮次。已经交给语音服务的最后一句可能继续播完。缺模型、JSON 无效或播报失败会明确退出，不用样例顶替。自定义舞台端口时用 `AI_LIVE_STAGE` 指定回环地址。
+4. 先让主持独自说几轮，再从第三个 PowerShell 窗口插话：`Invoke-RestMethod http://127.0.0.1:8788/danmaku -Method Post -ContentType 'application/json; charset=utf-8' -Body '{"user":"测试观众","text":"你喜欢几拍的名字？"}'`。主播可以接、暂缓或不接，不要求逐条回答。
+5. 终端和 `AI_LIVE_DATA`（工作区布局默认 `data/ai-live`）下的每场独立 JSONL 记录轮次、模型更新的记忆、插话编号与取舍、合成确认号及结束原因。合成成功不等于浏览器已经播放；听感请在本地页面确认。长期记录可能含口播转述的聊天内容，请勿发布。
+
+离线逻辑测试：`node --test bots/pilot.test.mjs`。测试夹具只验证记忆与取舍，不代表真实生成或五分钟试播通过。
+
 ## OBS 推流接入
 
 1. 装 OBS Studio（<https://obsproject.com>）；
@@ -80,7 +90,7 @@ ai-live/
   public/puppet.html  皮套页面（OBS 浏览器源指向这里）
   public/puppet.js    Canvas 渲染 + 音频 RMS 口型 + SSE 桥
   bots/               弹幕接入与回复（另一条线，见 bots/README）
-  tmp/                合成音频与日志，已被 .gitignore 覆盖，可随时整目录清空
+  # 音频临时目录可用 AI_LIVE_TMP 指定（工作区布局默认在仓库外的 tmp/ai-live）
   start.bat           一键启动
 ```
 
