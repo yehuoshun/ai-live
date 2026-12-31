@@ -38,8 +38,10 @@ class SayClient:
         logger=None,
         dry_run: bool = False,
         session: aiohttp.ClientSession | None = None,
+        token: str | None = None,
     ) -> None:
         self.url = url or DEFAULT_SAY_URL
+        self.token = token if token is not None else os.environ.get("AI_LIVE_TOKEN", "")
         self.timeout = float(timeout)
         self.retries = max(0, int(retries))
         self.retry_delay = max(0.0, float(retry_delay))
@@ -98,6 +100,7 @@ class SayClient:
                 async with session.post(
                     self.url,
                     json=payload,
+                    headers={"Authorization": f"Bearer {self.token}"} if self.token else {},
                     timeout=aiohttp.ClientTimeout(total=self.timeout),
                 ) as resp:
                     body = await resp.text()
@@ -134,6 +137,7 @@ class SayClient:
             async with session.post(
                 self.danmaku_url,
                 json=payload,
+                headers={"Authorization": f"Bearer {self.token}"} if self.token else {},
                 timeout=aiohttp.ClientTimeout(total=self.timeout),
             ) as resp:
                 if resp.status == 200:

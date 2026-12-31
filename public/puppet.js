@@ -51,7 +51,7 @@
       this.playing = true;
       var item = this.queue.shift();
       this.ensure();
-      self.resume().then(function () { return fetch(item.url); })
+      self.resume().then(function () { return fetch(item.url, {credentials:'same-origin'}); })
         .then(function (r) { if (!r.ok) throw new Error('音频 ' + r.status); return r.arrayBuffer(); })
         .then(function (ab) { return self.ctx.decodeAudioData(ab); })
         .then(function (buf) {
@@ -59,7 +59,7 @@
           src.buffer = buf;
           src.connect(self.analyser);
           function report(phase) {
-            return fetch('/pilot/playback', { method:'POST', headers:{'Content-Type':'application/json'},
+            return fetch('/pilot/playback', { credentials:'same-origin', method:'POST', headers:{'Content-Type':'application/json'},
               body:JSON.stringify({id:item.id, phase:phase, at:Date.now()}) }).catch(function () {});
           }
           src.onended = function () { report('ended'); self.next(); };
@@ -422,18 +422,22 @@
     connect: function () {
       var self = this;
       if (this.es) this.es.close();
-      var es = new EventSource('/events');
-      this.es = es;
-      es.onopen = function () { self.setChip('已连接', 'ok'); };
-      es.onerror = function () { self.setChip('连接断开，重试中…', 'bad'); };
-      es.onmessage = function (ev) {
-        var msg;
-        try { msg = JSON.parse(ev.data); } catch (e) { return; }
-        if (msg.type === 'hello') { self.setChip('已连接 · ' + (msg.voice || ''), 'ok'); return; }
-        if (msg.type === 'say') { audio.resume().then(function () { audio.push(msg.url, msg.text, msg.id); }); return; }
-        if (msg.type === 'danmaku') { self.pushDanmaku(msg.user, msg.text); return; }
-        if (msg.type === 'error') { self.setChip('服务端错误: ' + msg.message, 'bad'); }
-      };
+      fetch('/session', { credentials:'same-origin', cache:'no-store' })
+        .then(function (r) { if (!r.ok) throw new Error('会话授权失败 ' + r.status); })
+        .then(function () {
+          var es = new EventSource('/events');
+          self.es = es;
+          es.onopen = function () { self.setChip('已连接', 'ok'); };
+          es.onerror = function () { self.setChip('连接断开，重试中…', 'bad'); };
+          es.onmessage = function (ev) {
+            var msg;
+            try { msg = JSON.parse(ev.data); } catch (e) { return; }
+            if (msg.type === 'hello') { self.setChip('已连接 · ' + (msg.voice || ''), 'ok'); return; }
+            if (msg.type === 'say') { audio.resume().then(function () { audio.push(msg.url, msg.text, msg.id); }); return; }
+            if (msg.type === 'danmaku') { self.pushDanmaku(msg.user, msg.text); return; }
+            if (msg.type === 'error') { self.setChip('服务端错误: ' + msg.message, 'bad'); }
+          };
+        }).catch(function (e) { self.setChip(e.message, 'bad'); });
     }
   };
   window.PuppetBridge = Bridge;
@@ -452,6 +456,7 @@
   if (bt) bt.addEventListener('click', function () {
     audio.resume();
     fetch('/say', {
+      credentials: 'same-origin',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: '大家好，我是 AI 主播，这是一条测试播报。' })

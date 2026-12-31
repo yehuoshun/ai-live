@@ -605,6 +605,7 @@ async def run_mock(args: argparse.Namespace, log: logging.Logger) -> int:
         args.say_url,
         retries=args.say_retries,
         dry_run=args.dry_run,
+        token=args.token,
         logger=log,
     )
     sent = skipped = 0
@@ -649,6 +650,7 @@ async def run_live(args: argparse.Namespace, log: logging.Logger) -> int:
         args.say_url,
         retries=args.say_retries,
         dry_run=args.dry_run,
+        token=args.token,
         logger=log,
     )
     queue: asyncio.Queue[Danmaku] = asyncio.Queue(maxsize=200)
@@ -721,6 +723,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="B 站直播弹幕 -> AI 回复 -> A 线 /say（B 线）",
     )
     parser.add_argument("--room", help="B 站直播间房间号（真机模式必填；短号/长号都行）")
+    parser.add_argument("--token", default=os.environ.get("AI_LIVE_TOKEN"), help="A 线本次启动令牌（默认读取 AI_LIVE_TOKEN）")
     parser.add_argument("--mock", action="store_true", help="离线联调：回放内置样例弹幕，不连网络")
     parser.add_argument(
         "--say-url",

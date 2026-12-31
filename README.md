@@ -16,7 +16,7 @@ start.bat            :: 等价于 node server.mjs；Linux/macOS 用 node server.
 
 1. 点「开始」解锁声音（浏览器自动播放策略要求一次手势）；
 2. 点右上角「试说一句」，皮套会念一句测试台词，嘴随音量开合；
-3. 任何程序 POST `http://127.0.0.1:8788/say`，皮套就会念出来。
+3. 服务每次启动都会在终端生成一枚新 API Token；将它设置为 `AI_LIVE_TOKEN` 后，本机程序通过 Bearer 请求头调用受保护接口。浏览器页面使用 HttpOnly 同源会话 cookie，不需要复制 token。
 
 ## 架构
 
@@ -40,17 +40,20 @@ start.bat            :: 等价于 node server.mjs；Linux/macOS 用 node server.
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/say` | body `{"text":"...","voice":"可选"}`，文本上限 300 字（`MAX_CHARS`）。返回 `{"ok":true,"id":"..."}` |
-| GET | `/say?text=...` | 同上，方便 curl 手动测试 |
-| GET | `/events` | SSE 流，事件 `hello` / `say` / `error` |
-| POST | `/danmaku` | body `{"user":"昵称","text":"弹幕"}`，只做右侧浮层展示，**不进 TTS 队列、不占播报** |
-| GET | `/health` | 服务状态、当前队列长度、SSE 连接数 |
-| GET | `/audio/<文件>` | 播放已合成的 mp3 |
+| GET | `/session` | 仅接受本机同源请求，创建 HttpOnly 会话 cookie |
+| GET / POST | `/say` | 需会话 cookie 或 `Authorization: Bearer <token>`；body `{"text":"...","voice":"可选"}`，文本上限 300 字 |
+| GET | `/say?text=...` | 需鉴权；同上，避免将 token 放入 URL |
+| GET | `/events` | 需鉴权；SSE 流，事件 `hello` / `say` / `error` |
+| POST | `/danmaku` | 需鉴权；只做右侧浮层展示，**不进 TTS 队列、不占播报** |
+| GET | `/pilot/*` | 需鉴权；主持机器人收取弹幕和播放状态 |
+| GET | `/health` | 回环可读的服务状态、当前队列长度、SSE 连接数 |
+| GET | `/audio/<文件>` | 需鉴权；播放已合成音频 |
 
 命令行测试：
 
 ```powershell
-curl.exe -X POST http://127.0.0.1:8788/say -H "Content-Type: application/json" -d "{\"text\":\"测试一句\"}"
+$env:AI_LIVE_TOKEN = '<本次启动终端显示的 64 位 token>'
+curl.exe -X POST http://127.0.0.1:8788/say -H "Authorization: Bearer $env:AI_LIVE_TOKEN" -H "Content-Type: application/json" -d "{\"text\":\"测试一句\"}"
 ```
 
 ## 环境变量
@@ -63,13 +66,14 @@ curl.exe -X POST http://127.0.0.1:8788/say -H "Content-Type: application/json" -
 | `PYTHON` | python | Python 解释器路径 |
 | `MAX_CHARS` | 300 | 单条播报字数上限 |
 | `TTS_TIMEOUT_MS` | 45000 | 单条合成超时 |
+| `AI_LIVE_TOKEN` | 无 | 本次服务启动时打印的 API Token；供 `pilot.mjs`、`danmaku_client.py` 等本机程序使用 |
 
 ## 本地自主节目：给自己起艺名
 
 1. 启动上述本地服务并点页面「开始」。不要连接 B 站房间、开启 OBS 推流或同时启动规则回复机器人。既有 Edge TTS 会向其语音服务发送口播文本；这不是完全离线的语音合成。
 2. 在本机启动已加载中文对话模型的 OpenAI 兼容服务（支持 `/models`、`/chat/completions` 和 JSON 输出）；示例 `$env:AI_LIVE_MODEL_BASE='http://127.0.0.1:1234/v1'`，默认 Ollama 的 `http://127.0.0.1:11434/v1`。只接受数字回环地址；有多个模型时将 `AI_LIVE_MODEL` 设为确切的模型 ID。
-3. 在第二个终端运行 `node bots/pilot.mjs`。无需先发弹幕；五分钟后自动停止，也可以按 Ctrl+C 停止新的轮次。已经交给语音服务的最后一句可能继续播完。缺模型、JSON 无效或播报失败会明确退出，不用样例顶替。自定义舞台端口时用 `AI_LIVE_STAGE` 指定回环地址。
-4. 先让主持独自说几轮，再从第三个 PowerShell 窗口插话：`Invoke-RestMethod http://127.0.0.1:8788/danmaku -Method Post -ContentType 'application/json; charset=utf-8' -Body '{"user":"测试观众","text":"你喜欢几拍的名字？"}'`。主播可以接、暂缓或不接，不要求逐条回答。
+3. 在第二个终端设置 `$env:AI_LIVE_TOKEN='<本次启动显示的 token>'` 后运行 `node bots/pilot.mjs`。无需先发弹幕；五分钟后自动停止，也可以按 Ctrl+C 停止新的轮次。已经交给语音服务的最后一句可能继续播完。缺模型、JSON 无效或播报失败会明确退出，不用样例顶替。自定义舞台端口时用 `AI_LIVE_STAGE` 指定回环地址。
+4. 先让主持独自说几轮，再从第三个 PowerShell 窗口插话；给 `/danmaku` 请求加上 `Authorization: Bearer $env:AI_LIVE_TOKEN`。主播可以接、暂缓或不接，不要求逐条回答。
 5. 终端和 `AI_LIVE_DATA`（工作区布局默认 `data/ai-live`）下的每场独立 JSONL 记录轮次、模型更新的记忆、插话编号与取舍、合成确认号及结束原因。合成成功不等于浏览器已经播放；听感请在本地页面确认。长期记录可能含口播转述的聊天内容，请勿发布。
 
 离线逻辑测试：`node --test bots/pilot.test.mjs`。测试夹具只验证记忆与取舍，不代表真实生成或五分钟试播通过。

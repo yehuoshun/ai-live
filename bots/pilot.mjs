@@ -39,9 +39,9 @@ export function localBase(s) {
   if (u.protocol !== 'http:' || !['127.0.0.1','[::1]'].includes(u.hostname) || u.username || u.password || u.search || u.hash) throw Error('只允许无凭据的回环 HTTP 地址');
   return u.href.replace(/\/$/, '');
 }
-async function json(url, body, signal, timeout) {
-  const response = await fetch(url, { method: body ? 'POST' : 'GET', redirect:'error', signal:AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
-    headers:body ? {'Content-Type':'application/json'} : {}, body: body ? JSON.stringify(body) : undefined });
+async function json(url, body, signal, timeout, token) {
+  const response = await fetch(url, { method: body ? 'POST' : 'GET', redirect:'error', credentials:'omit', signal:AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
+    headers:{...(body ? {'Content-Type':'application/json'} : {}), ...(token ? {Authorization:'Bearer '+token} : {})}, body: body ? JSON.stringify(body) : undefined });
   if (!response.ok) throw Error(`HTTP ${response.status} (${new URL(url).pathname})`);
   return response.json();
 }
@@ -49,6 +49,10 @@ async function json(url, body, signal, timeout) {
 export async function run(signal, duration = 300) {
   const base = localBase(process.env.AI_LIVE_MODEL_BASE || 'http://127.0.0.1:11434/v1');
   const stage = localBase(process.env.AI_LIVE_STAGE || 'http://127.0.0.1:8788');
+  const stageUrl = new URL(stage);
+  const token = process.env.AI_LIVE_TOKEN;
+  if (!token || !/^[0-9a-f]{64}$/.test(token)) throw Error('请设置 AI_LIVE_TOKEN 为本次启动显示的 64 位 token');
+  if (!['127.0.0.1','localhost'].includes(stageUrl.hostname)) throw Error('舞台服务只允许回环地址');
   let model = process.env.AI_LIVE_MODEL;
   let exchange;
   if (process.env.AI_LIVE_SESSION_DIR) {
@@ -59,7 +63,7 @@ export async function run(signal, duration = 300) {
     if (!model && list?.length === 1) model = list[0].id;
     if (!model || !list?.some(x => x.id === model)) throw Error('请用 AI_LIVE_MODEL 选择已加载的模型');
   } catch(e) { throw Error(`本地模型不可用：${base} (${e.message})；未启动节目，不使用台本兜底`); }
-  let cursor = (await json(stage+'/pilot/inbox', null, signal, 5000)).cursor;
+  let cursor = (await json(stage+'/pilot/inbox', null, signal, 5000, token)).cursor;
   const dir = path.resolve(process.env.AI_LIVE_DATA || path.join(root,'../../data/ai-live'));
   await mkdir(dir,{recursive:true});
   const logPath = path.join(dir,`pilot-${Date.now()}-${process.pid}.jsonl`);
@@ -71,9 +75,9 @@ export async function run(signal, duration = 300) {
   try {
     await record({event:'start', model, duration, logPath});
     while (!stop.aborted) {
-      const health = await json(stage+'/health',null,stop,5000);
+      const health = await json(stage+'/health',null,stop,5000,token);
       if (health.busy || health.queue) { await sleep(1000,null,{signal:stop}); continue; }
-      const batch = await json(`${stage}/pilot/inbox?after=${cursor}`,null,stop,5000);
+      const batch = await json(`${stage}/pilot/inbox?after=${cursor}`,null,stop,5000,token);
       cursor = batch.cursor; inbox.add(batch.items);
       const item = inbox.next(memory.turn);
       const input = { memory, remaining: Math.round(left()), chat:item ? {text:item.text, previouslyDeferred:item.deferred} : null };
@@ -84,7 +88,7 @@ export async function run(signal, duration = 300) {
       const result = applyTurn(memory, raw, item);
       const decidedAt = Date.now();
       if (item) await record({event:'decision',chatId:item.seq,decision:result.decision,decidedAt});
-      const ack = await json(stage+'/say',{text:result.speech},stop,55000);
+      const ack = await json(stage+'/say',{text:result.speech},stop,55000,token);
       if (!ack.ok || !ack.id) throw Error('未获得播报确认');
       inbox.settle(item,result.decision,memory.turn); memory = result.memory;
       await record({event:'turn', ...result, chatId:item?.seq ?? null, sayId:ack.id});
@@ -92,7 +96,7 @@ export async function run(signal, duration = 300) {
       const waitFrom = performance.now(), estimate = Math.max(4500,result.speech.length*330);
       let observedStart = false;
       for (;;) {
-        const play = await json(stage+'/pilot/playback?id='+encodeURIComponent(ack.id),null,stop,5000);
+        const play = await json(stage+'/pilot/playback?id='+encodeURIComponent(ack.id),null,stop,5000,token);
         if (play.started && !observedStart) {
           observedStart = true;
           await record({event:'play-start',sayId:ack.id,replyTo:result.decision==='take'?item.seq:null,startedAt:play.started});
